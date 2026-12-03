@@ -4,5 +4,9 @@
   "caption_footer": "",
   "pad_color": "#FFFFFF",
   "max_posts_per_run": 5,
-  "graph_api_version": "v23.0"
+  "graph_api_version": "v23.0",
+  "feed_enabled": true,
+  "feed_title": "ほしの奈美 活動記録",
+  "feed_link": "https://namihoshino.jp",
+  "feed_max_items": 20
 }

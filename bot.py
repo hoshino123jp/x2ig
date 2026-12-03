@@ -31,6 +31,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
 STATE_PATH = ROOT / "state.json"
 MEDIA_DIR = ROOT / "media"
+FEED_PATH = ROOT / "feed.xml"
 
 JST = timezone(timedelta(hours=9))
 X_API = "https://api.x.com/2"
@@ -322,6 +323,74 @@ class Instagram:
         return self.publish(cid)
 
 
+
+# ---------------------------------------------------------------- RSS（ボネクタのブログインポート用）
+
+def post_url(tweet_id: str) -> str:
+    return f"https://x.com/i/web/status/{tweet_id}"
+
+
+def feed_item(tweet: dict, items: list[dict], text: str) -> dict | None:
+    """RSSに載せる1件分を作る。本文のない投稿はボネクタが取り込めないので対象外。"""
+    if not text.strip():
+        return None
+    first = text.strip().splitlines()[0]
+    title = first if len(first) <= 40 else first[:40] + "…"
+    images = []
+    for m in items:
+        if m["type"] == "photo":
+            images.append(photo_url(m))
+        elif m.get("preview_image_url"):
+            images.append(m["preview_image_url"])
+    created = tweet.get("created_at") or datetime.now(timezone.utc).isoformat()
+    return {"id": tweet["id"], "title": title, "text": text, "images": images, "date": created}
+
+
+def render_feed(entries: list[dict], config: dict) -> str:
+    from email.utils import format_datetime
+    from xml.sax.saxutils import escape
+
+    def body_html(e: dict) -> str:
+        paras = "".join(f"<p>{html.escape(line)}</p>" for line in e["text"].splitlines() if line.strip())
+        imgs = "".join(f'<p><img src="{html.escape(u)}" alt="" /></p>' for u in e["images"])
+        link = f'<p><a href="{post_url(e["id"])}">Xの投稿を見る</a></p>'
+        return paras + imgs + link
+
+    items_xml = []
+    for e in sorted(entries, key=lambda x: int(x["id"]), reverse=True):
+        dt = datetime.fromisoformat(e["date"].replace("Z", "+00:00"))
+        enclosure = (f'<enclosure url="{escape(e["images"][0])}" type="image/jpeg" length="0" />'
+                     if e["images"] else "")
+        items_xml.append(
+            "<item>"
+            f"<title>{escape(e['title'])}</title>"
+            f"<link>{post_url(e['id'])}</link>"
+            f'<guid isPermaLink="false">x-{e["id"]}</guid>'
+            f"<pubDate>{format_datetime(dt)}</pubDate>"
+            f"<description><![CDATA[{body_html(e)}]]></description>"
+            f"{enclosure}"
+            "</item>"
+        )
+    title = escape(config.get("feed_title", "活動記録"))
+    link = escape(config.get("feed_link", "https://x.com/"))
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<rss version="2.0"><channel>'
+            f"<title>{title}</title><link>{link}</link>"
+            f"<description>{title}</description><language>ja</language>"
+            + "".join(items_xml) +
+            "</channel></rss>\n")
+
+
+def add_to_feed(state: dict, entry: dict | None, limit: int) -> None:
+    if not entry:
+        return
+    feed = state.setdefault("feed", [])
+    if any(e["id"] == entry["id"] for e in feed):
+        return
+    feed.append(entry)
+    feed.sort(key=lambda e: int(e["id"]))
+    del feed[:-limit]
+
 # ---------------------------------------------------------------- メイン処理
 
 def describe(items: list[dict]) -> str:
@@ -386,6 +455,8 @@ def run(now: datetime | None = None) -> int:
             break
 
         caption = build_caption(t, config.get("caption_footer", ""))
+        if not dry_run and config.get("feed_enabled", True):
+            add_to_feed(state, feed_item(t, items, build_caption(t)), int(config.get("feed_max_items", 20)))
         try:
             urls = resolve_image_urls(tid, items, config, dry_run)
             if dry_run:
@@ -417,6 +488,8 @@ def run(now: datetime | None = None) -> int:
     state["gave_up"] = state.get("gave_up", [])[-100:]
     if not dry_run:
         save_json(STATE_PATH, state)
+        if config.get("feed_enabled", True):
+            FEED_PATH.write_text(render_feed(state.get("feed", []), config), encoding="utf-8")
     return 1 if failed else 0
 
 
