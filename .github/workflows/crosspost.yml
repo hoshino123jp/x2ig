@@ -51,6 +51,7 @@ jobs:
         if: always()
         run: |
           git add state.json
+          if [ -f feed.xml ]; then git add feed.xml; fi
           if ! git diff --cached --quiet; then
             git commit -m "Update state"
             git pull --rebase
