@@ -334,8 +334,6 @@ def feed_item(tweet: dict, items: list[dict], text: str) -> dict | None:
     """RSSに載せる1件分を作る。本文のない投稿はボネクタが取り込めないので対象外。"""
     if not text.strip():
         return None
-    first = text.strip().splitlines()[0]
-    title = first if len(first) <= 40 else first[:40] + "…"
     images = []
     for m in items:
         if m["type"] == "photo":
@@ -343,7 +341,25 @@ def feed_item(tweet: dict, items: list[dict], text: str) -> dict | None:
         elif m.get("preview_image_url"):
             images.append(m["preview_image_url"])
     created = tweet.get("created_at") or datetime.now(timezone.utc).isoformat()
-    return {"id": tweet["id"], "title": title, "text": text, "images": images, "date": created}
+    return {"id": tweet["id"], "title": make_title(text, created), "text": text, "images": images, "date": created}
+
+
+TITLE_RE = re.compile(r"^\s*【([^】\n]{1,60})】")
+
+
+def make_title(text: str, date_iso: str) -> str:
+    """記事のタイトル。投稿の頭が【〜】ならその中身、なければ「○月○日 活動報告」（日本時間）。"""
+    m = TITLE_RE.match(text or "")
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    try:
+        d = datetime.fromisoformat(str(date_iso).replace("Z", "+00:00"))
+    except ValueError:
+        d = datetime.now(timezone.utc)
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    jst = d.astimezone(timezone(timedelta(hours=9)))
+    return f"{jst.month}月{jst.day}日 活動報告"
 
 
 def render_feed(entries: list[dict], config: dict) -> str:
@@ -363,7 +379,7 @@ def render_feed(entries: list[dict], config: dict) -> str:
                      if e["images"] else "")
         items_xml.append(
             "<item>"
-            f"<title>{escape(e['title'])}</title>"
+            f"<title>{escape(make_title(e['text'], e['date']))}</title>"
             f"<link>{post_url(e['id'])}</link>"
             f'<guid isPermaLink="false">x-{e["id"]}</guid>'
             f"<pubDate>{format_datetime(dt)}</pubDate>"
