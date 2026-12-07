@@ -157,6 +157,16 @@ def photo_url(media: dict) -> str:
     return f"{base}?format=jpg&name=large"
 
 
+TWIMG_RE = re.compile(r"^(https://pbs\.twimg\.com/media/[\w-]+)\?format=(\w+)&name=(\w+)$")
+
+
+def feed_image_url(url: str) -> str:
+    """フィード用の画像URL。「&」を含まない形にする。
+    （ボネクタがサムネイルを作るとき「&」を二重に変換してしまい、画像が出ないため）"""
+    m = TWIMG_RE.match(url or "")
+    return f"{m.group(1)}.{m.group(2)}?name={m.group(3)}" if m else url
+
+
 def best_video_url(media: dict) -> str:
     mp4s = [v for v in media.get("variants", []) if v.get("content_type") == "video/mp4"]
     if not mp4s:
@@ -337,7 +347,7 @@ def feed_item(tweet: dict, items: list[dict], text: str) -> dict | None:
     images = []
     for m in items:
         if m["type"] == "photo":
-            images.append(photo_url(m))
+            images.append(feed_image_url(photo_url(m)))
         elif m.get("preview_image_url"):
             images.append(m["preview_image_url"])
     created = tweet.get("created_at") or datetime.now(timezone.utc).isoformat()
@@ -368,14 +378,14 @@ def render_feed(entries: list[dict], config: dict) -> str:
 
     def body_html(e: dict) -> str:
         paras = "".join(f"<p>{html.escape(line)}</p>" for line in e["text"].splitlines() if line.strip())
-        imgs = "".join(f'<p><img src="{html.escape(u)}" alt="" /></p>' for u in e["images"])
+        imgs = "".join(f'<p><img src="{html.escape(feed_image_url(u))}" alt="" /></p>' for u in e["images"])
         link = f'<p><a href="{post_url(e["id"])}">Xの投稿を見る</a></p>'
         return paras + imgs + link
 
     items_xml = []
     for e in sorted(entries, key=lambda x: int(x["id"]), reverse=True):
         dt = datetime.fromisoformat(e["date"].replace("Z", "+00:00"))
-        enclosure = (f'<enclosure url="{escape(e["images"][0])}" type="image/jpeg" length="0" />'
+        enclosure = (f'<enclosure url="{escape(feed_image_url(e["images"][0]))}" type="image/jpeg" length="0" />'
                      if e["images"] else "")
         items_xml.append(
             "<item>"
